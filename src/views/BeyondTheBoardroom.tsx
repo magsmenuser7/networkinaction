@@ -11,9 +11,15 @@ const UPI_PAY_LINK =
   'upi://pay?pa=mswisecapinnovations.eazypay@icici&pn=MSWISECAPINNOVATIONS&tr=EZYS9885052520&am=499.00&mam=499.00&cu=INR&mc=7392&tn=BTB%20Registration';
 const REGISTRATION_FEE = '₹499';
 // Every registration goes to two places:
-// 1. Formspree: stored in the Formspree dashboard and emailed as a table.
-//    NIA "BTB-Registration" form; emails go to the address set in its Settings.
-const FORMSPREE_ENDPOINT = process.env.NEXT_PUBLIC_FORMSPREE_ENDPOINT || 'https://formspree.io/f/xnpvvboz';
+// 1. EmailJS: sends the details as an HTML table email (template_vly34on) and keeps it in
+//    EmailJS → Email History. The recipient is set in the template's "To Email" field.
+const EMAILJS = {
+  serviceId: process.env.NEXT_PUBLIC_EMAILJS_SERVICE_ID || 'service_7rg9ixm',
+  templateId: process.env.NEXT_PUBLIC_EMAILJS_TEMPLATE_ID || 'template_vly34on',
+  publicKey: process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY || '5oeFdmh8PFUaqj2YW',
+};
+// Formspree is paused (kept for later): NIA "BTB-Registration" form.
+// const FORMSPREE_ENDPOINT = process.env.NEXT_PUBLIC_FORMSPREE_ENDPOINT || 'https://formspree.io/f/xnpvvboz';
 // 2. Supabase table btb_registrations (backup). Its trigger will send WhatsApp alerts via
 //    CallMeBot once an API key is added (supabase/migrations/20261214120000_create_btb_registrations.sql).
 // ---------------------------------------------------------------------------
@@ -69,6 +75,21 @@ export function buildWhatsAppMessage(r: Registration, paid: boolean) {
   const width = Math.max(...rows.map(([k]) => k.length));
   const table = rows.map(([k, v]) => `${k.padEnd(width)} | ${v.trim()}`).join('\n');
   return `*Beyond The Boardroom - New Registration*\nNetwork In Action | Guntur\n\n\`\`\`\n${table}\n\`\`\``;
+}
+
+const escapeHtml = (v: string) =>
+  v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** Two-column HTML table for the email: field name | answer. */
+function buildEmailTable(rows: [string, string][]) {
+  const cell = 'padding:10px 14px;border:1px solid #E5DED3;font-family:Arial,sans-serif;font-size:14px;vertical-align:top;';
+  const body = rows
+    .map(([k, v], i) =>
+      `<tr style="background:${i % 2 ? '#FFFFFF' : '#FAF7F2'}">` +
+      `<td style="${cell}font-weight:bold;color:#1B2A4A;width:40%;">${escapeHtml(k)}</td>` +
+      `<td style="${cell}color:#111111;">${escapeHtml(v || '-')}</td></tr>`)
+    .join('');
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;max-width:640px;">${body}</table>`;
 }
 
 function QuestionCard({ title, required, error, children }: { title: string; required?: boolean; error?: string; children: React.ReactNode }) {
@@ -146,31 +167,65 @@ export default function BeyondTheBoardroom() {
     };
     const submittedAt = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
     const goalsText = record.goals.map((g) => (g === 'Other' ? `Other: ${record.goal_other}` : g)).join(', ');
-    // Readable labels: Formspree shows these as a two-column table in its dashboard and email.
-    const formspreeData = {
-      _subject: `Beyond The Boardroom - New Registration: ${record.name}`,
-      'Name': record.name,
-      'Mobile Number': record.mobile,
-      'Mail Id': record.email,
-      'Business/ Company Name': record.company,
-      'Business category / Industry': record.industry,
-      'Interested in Beyond The Boardroom': record.interested,
-      'Acknowledgement': record.acknowledgement,
-      'Primary goal': goalsText,
-      'Years in business': record.years_operating,
-      'Registration fee': withPayment ? `${REGISTRATION_FEE} via UPI QR` : 'Not applicable',
-      'Payment status': withPayment ? 'Paid (confirmed by client) - verify in ICICI statement' : 'Not attending',
-      'Submitted at': submittedAt,
+    const rows: [string, string][] = [
+      ['Name', record.name],
+      ['Mobile Number', record.mobile],
+      ['Mail Id', record.email],
+      ['Business/ Company Name', record.company],
+      ['Business category / Industry', record.industry],
+      ['Interested in Beyond The Boardroom', record.interested],
+      ['Acknowledgement', record.acknowledgement],
+      ['Primary goal', goalsText],
+      ['Years in business', record.years_operating],
+      ['Registration fee', withPayment ? `${REGISTRATION_FEE} via UPI QR` : 'Not applicable'],
+      ['Payment status', withPayment ? 'Paid (confirmed by client) - verify in ICICI statement' : 'Not attending'],
+      ['Submitted at', submittedAt],
+    ];
+    const subject = `Beyond The Boardroom - New Registration: ${record.name}`;
+
+    // EmailJS: every field is sent on its own ({{name}}, {{mobile}}, ...) and also as one ready-made
+    // HTML table ({{{details_table}}}) so the email template stays simple.
+    const sendToEmailJS = async () => {
+      const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          service_id: EMAILJS.serviceId,
+          template_id: EMAILJS.templateId,
+          user_id: EMAILJS.publicKey,
+          template_params: {
+            subject,
+            name: record.name,
+            mobile: record.mobile,
+            email: record.email,
+            company: record.company,
+            industry: record.industry,
+            interested: record.interested,
+            acknowledgement: record.acknowledgement,
+            goals: goalsText,
+            years_operating: record.years_operating,
+            registration_fee: rows[9][1],
+            payment_status: rows[10][1],
+            submitted_at: submittedAt,
+            reply_to: record.email,
+            details_table: buildEmailTable(rows),
+            details_text: rows.map(([k, v]) => `${k}: ${v}`).join('\n'),
+          },
+        }),
+      });
+      if (!res.ok) throw new Error(`EmailJS ${res.status}: ${await res.text().catch(() => '')}`);
     };
 
-    const sendToFormspree = async () => {
-      const res = await fetch(FORMSPREE_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(formspreeData),
-      });
-      if (!res.ok) throw new Error(`Formspree ${res.status}: ${JSON.stringify(await res.json().catch(() => null))}`);
-    };
+    // Formspree is paused for now; kept for later.
+    // const sendToFormspree = async () => {
+    //   const res = await fetch(FORMSPREE_ENDPOINT, {
+    //     method: 'POST',
+    //     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    //     body: JSON.stringify({ _subject: subject, ...Object.fromEntries(rows) }),
+    //   });
+    //   if (!res.ok) throw new Error(`Formspree ${res.status}`);
+    // };
+
     const saveToSupabase = async () => {
       if (!supabase) throw new Error('Supabase not configured');
       const { error } = await supabase.from('btb_registrations').insert([record]);
@@ -178,11 +233,11 @@ export default function BeyondTheBoardroom() {
     };
 
     try {
-      const [formspree, db] = await Promise.allSettled([sendToFormspree(), saveToSupabase()]);
-      if (formspree.status === 'rejected') console.error('Formspree failed:', formspree.reason);
+      const [mail, db] = await Promise.allSettled([sendToEmailJS(), saveToSupabase()]);
+      if (mail.status === 'rejected') console.error('EmailJS failed:', mail.reason);
       if (db.status === 'rejected') console.error('Supabase failed:', db.reason);
       // Success as long as at least one place received the registration.
-      if (formspree.status === 'rejected' && db.status === 'rejected') throw new Error('Both destinations failed');
+      if (mail.status === 'rejected' && db.status === 'rejected') throw new Error('Both destinations failed');
       if (withPayment) {
         setPaid(true);
         setStep('done');
