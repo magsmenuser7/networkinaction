@@ -1,0 +1,24 @@
+# Pings Supabase every 3 days so the Free-plan project is never paused for inactivity
+# (a paused project would stop saving Beyond The Boardroom registrations and WhatsApp alerts).
+# Needs repository secrets: SUPABASE_URL and SUPABASE_ANON_KEY (Settings → Secrets and variables → Actions).
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: '0 3 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          status=$(curl -s -o /dev/null -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/btb_registrations?select=id&limit=1" \
+            -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          echo "Supabase responded with HTTP $status"
+          test "$status" -lt 500
