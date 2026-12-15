@@ -4,7 +4,11 @@ import { useState } from 'react';
 import { supabase } from '../lib/supabase';
 
 // ---- Settings -------------------------------------------------------------
-const PAYMENT_QR_SRC = '/payment-qr.jpg';
+// QR with the amount fixed at ₹499 (am + mam = minimum amount), generated from the ICICI Eazypay QR.
+const PAYMENT_QR_SRC = '/payment-qr-499.png';
+// Same payment as a link: on a phone it opens the UPI app with ₹499 already filled in.
+const UPI_PAY_LINK =
+  'upi://pay?pa=mswisecapinnovations.eazypay@icici&pn=MSWISECAPINNOVATIONS&tr=EZYS9885052520&am=499.00&mam=499.00&cu=INR&mc=7392&tn=BTB%20Registration';
 const REGISTRATION_FEE = '₹499';
 // Every registration goes to two places:
 // 1. Formspree: stored in the Formspree dashboard and emailed as a table.
@@ -145,7 +149,6 @@ export default function BeyondTheBoardroom() {
     // Readable labels: Formspree shows these as a two-column table in its dashboard and email.
     const formspreeData = {
       _subject: `Beyond The Boardroom - New Registration: ${record.name}`,
-      _replyto: record.email,
       'Name': record.name,
       'Mobile Number': record.mobile,
       'Mail Id': record.email,
@@ -341,6 +344,9 @@ export default function BeyondTheBoardroom() {
               <p className="nia-eyebrow mb-2">Registration fee</p>
               <h2 className="text-2xl md:text-3xl font-bold text-nia-black">Scan &amp; pay {REGISTRATION_FEE}</h2>
               <p className="text-sm text-nia-gray mt-2">Use any UPI app: GPay, PhonePe, Paytm or your bank app.</p>
+              <p className="inline-block mt-3 rounded-full bg-nia-orange/10 text-nia-rust text-sm font-semibold px-4 py-1.5">
+                Amount fixed: {REGISTRATION_FEE}. Please pay the full {REGISTRATION_FEE} only.
+              </p>
             </div>
             <div className="flex justify-center">
               {qrMissing ? (
@@ -348,14 +354,20 @@ export default function BeyondTheBoardroom() {
                   Payment QR unavailable. Please call +91 91213 15444.
                 </div>
               ) : (
-                <img src={PAYMENT_QR_SRC} alt="UPI payment QR code" onError={() => setQrMissing(true)} className="w-full max-w-xs h-auto rounded-xl border border-nia-border" />
+                <div className="text-center">
+                  <img src={PAYMENT_QR_SRC} alt={`UPI QR code to pay ${REGISTRATION_FEE}`} onError={() => setQrMissing(true)} className="w-full max-w-xs h-auto rounded-xl border border-nia-border mx-auto" />
+                  <p className="text-xs text-nia-gray mt-2">Paying to: MSWISECAPINNOVATIONS (ICICI)</p>
+                </div>
               )}
             </div>
+            <a href={UPI_PAY_LINK} className="nia-btn w-full md:hidden">
+              Pay {REGISTRATION_FEE} with UPI app
+            </a>
             <div id="q-payment_done">
               <label className="flex items-start gap-3 cursor-pointer text-sm md:text-base">
                 <input type="checkbox" className="w-5 h-5 mt-0.5 accent-[#E87722] cursor-pointer" checked={r.payment_done}
                   onChange={(e) => set('payment_done', e.target.checked)} />
-                <span>I have completed the payment of {REGISTRATION_FEE} <span className="text-red-600">*</span></span>
+                <span>I have completed the full payment of {REGISTRATION_FEE} <span className="text-red-600">*</span></span>
               </label>
               {errors.payment_done && <p className="text-sm text-red-700 mt-2" role="alert">{errors.payment_done}</p>}
             </div>
